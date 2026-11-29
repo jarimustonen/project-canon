@@ -4,6 +4,7 @@ updated: 2026-11-29
 type: bug
 status: open
 priority: normal
+lane: unlaned
 ---
 
 # §24 check flags provenance references and ordinary prose as deferrals
