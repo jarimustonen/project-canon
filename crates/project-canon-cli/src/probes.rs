@@ -2016,7 +2016,7 @@ fn comment_start_outside_quotes(line: &str, markers: &[&str]) -> Option<(usize, 
 /// Tokens are runs of `[A-Za-z0-9_-]`, so an identifier such as `blocked_by` or `deferred_until`
 /// stays one token and is not read as a deferral cue. A new sentence starts at `.`, `!` or `?`
 /// followed by whitespace or the end of the line (but not after a one-letter abbreviation part such
-/// as `e.g.`), at a table-cell `|`, and at a continuation line that opens a list item or heading.
+/// as `e.g.`; closing quotes and brackets may sit in between), at a table-cell `|`, and at a continuation line that opens a list item or heading.
 fn context_tokens(lines: &[(usize, &str)]) -> Vec<ContextToken> {
     let mut tokens: Vec<ContextToken> = Vec::new();
     let mut segment = 0usize;
@@ -2042,11 +2042,17 @@ fn context_tokens(lines: &[(usize, &str)]) -> Vec<ContextToken> {
             let ends_sentence = match character {
                 '|' => true,
                 '.' | '!' | '?' => {
-                    let followed_by_space =
-                        characters.peek().is_none_or(|next| next.is_whitespace());
+                    let followed_by_space = characters
+                        .clone()
+                        .find(|next| !is_closing_mark(*next))
+                        .is_none_or(char::is_whitespace);
                     let abbreviation = character == '.'
                         && gap.len() == 1
-                        && tokens.last().is_some_and(|token| token.text.len() == 1);
+                        && tokens.last().is_some_and(|token| {
+                            token.text.len() == 1
+                                && token.text.bytes().all(|byte| byte.is_ascii_alphabetic())
+                                && token.gap_before.ends_with('.')
+                        });
                     followed_by_space && !abbreviation
                 }
                 _ => false,
@@ -2077,6 +2083,14 @@ fn push_token(
         segment,
         gap_before: std::mem::take(gap),
     });
+}
+
+/// Marks that may close a sentence after its final punctuation, as in `"Request blocked."`.
+fn is_closing_mark(character: char) -> bool {
+    matches!(
+        character,
+        '"' | '\'' | ')' | ']' | '`' | '*' | '\u{201d}' | '\u{2019}'
+    )
 }
 
 fn opens_list_item_or_heading(text: &str) -> bool {
@@ -2118,8 +2132,9 @@ fn deferral_cue_near(tokens: &[ContextToken], anchor: usize) -> bool {
 
 /// Whether `gap` (the text between the `issue` noun and the candidate slug) reads as the noun
 /// naming that slug. Only spacing and reference marks (`:`, `@`, backticks, emphasis, quotes) may
-/// stand between them, so `issue (pre-existing; …)` or `issue ──` followed by a label is prose. An
-/// unmarked slug must be on the noun's line unless the line break follows `issue:`.
+/// stand between them, so `issue (pre-existing; …)` or `issue ──` followed by a label is prose. A
+/// slug on the next line needs `issue:` before the break or a mark (`@`, backtick, emphasis, quote)
+/// right before the slug, so a bare word that merely starts the next line is not taken as one.
 fn gap_names_slug(gap: &str) -> bool {
     if !gap
         .chars()
@@ -2129,8 +2144,9 @@ fn gap_names_slug(gap: &str) -> bool {
     }
     match gap.split_once('\n') {
         None => true,
-        Some((before_break, _)) => {
-            before_break.trim_end().ends_with(':') || gap.ends_with(['@', '`'])
+        Some((before_break, after_break)) => {
+            before_break.trim_end().ends_with(':')
+                || after_break.contains(['@', '`', '*', '"', '\''])
         }
     }
 }
@@ -3287,6 +3303,18 @@ mod tests {
     }
 
     #[test]
+    fn a_sentence_end_after_a_digit_or_a_closing_quote_separates_the_trailer() {
+        for entry in [
+            "- Fixes jobs previously blocked in phase 2. (issue: @{slug})\n",
+            "- Documents the diagnostic \"Request blocked.\" (issue: @{slug})\n",
+            "- Plan B was blocked. (issue: @{slug})\n",
+        ] {
+            let (outcome, _) = deferral_outcome("sentence-end", "CHANGELOG.md", entry);
+            assert!(outcome.passed, "{entry:?}: {}", outcome.message);
+        }
+    }
+
+    #[test]
     fn a_citation_comment_next_to_code_is_not_a_deferral() {
         let (outcome, _) = deferral_outcome(
             "citation-comment",
@@ -3361,6 +3389,14 @@ mod tests {
             (
                 "notes.md",
                 "Feature disabled, e.g. until issue {slug} lands.\n",
+            ),
+            (
+                "notes.md",
+                "Feature disabled until issue\n**{slug}** lands.\n",
+            ),
+            (
+                "notes.md",
+                "Feature disabled until issue\n\"{slug}\" lands.\n",
             ),
         ] {
             let (outcome, slug) = deferral_outcome("near-cue", file, text);
