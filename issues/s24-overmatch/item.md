@@ -2,9 +2,15 @@
 created: 2026-11-29
 updated: 2026-11-29
 type: bug
-status: open
+status: fixed
 priority: normal
 lane: unlaned
+closed: 2026-11-29
+commits:
+- hash: c51d7fc
+  summary: 'doctor: tie the §24 deferral cue to the issue slug'
+- hash: f5082aa
+  summary: 'doctor: §24 sentence ends after digits and closing quotes'
 ---
 
 # §24 check flags provenance references and ordinary prose as deferrals
@@ -142,3 +148,25 @@ explicitly names.
 - Canon §24 *Mechanical gate*: state that the gate applies when a deferral cue occurs in the same
   sentence as the reference. Name the cue set as illustrative, with the judgment row covering the
   rest. In `review`'s §24 row, say that deferrals whose cue is not next to the slug are judged there.
+
+## Decisions
+
+### 2026-11-29T20:08:13Z · @claude-opus-5-5
+
+Implemented option (a) in the probe (`crates/project-canon-cli/src/probes.rs`). Design decisions:
+
+- Tokens are `[A-Za-z0-9_-]` runs with source case kept. Cues match case-insensitively. Slugs must be lowercase in the source, so `issue: READ-ONLY` is prose. This goes slightly beyond the sketch: issuectl slugs are lowercase, and it removes the `READ-ONLY` class even when a cue shares the sentence.
+- A sentence ends at `.`, `!` or `?` followed by whitespace or end of line, with closing quotes and brackets allowed in between. It does not end at the second part of a one-letter dotted abbreviation (`e.g.`). A table `|` also ends it, and so does a continuation line that opens a list item or heading. `;` does not end a sentence, which keeps `(issue `x`); until then`.
+- The cue window is 6 tokens on either side of the slug, within the same sentence. The window-wide `looks_like_deferral` gate is gone.
+- Between `issue` and the slug, only whitespace, `:`, `@`, backticks, `*` and quotes may stand. That rejects `issue (pre-existing; …)` and `issue ──` + label. A slug on the next line needs `issue:` before the break, or a reference mark after it.
+- The reverse form (`owned by / blocked by … slug issue`) must sit in one sentence.
+- Rejected: (b1) skipping released changelog sections. It changed no measured count after (a) and adds a CHANGELOG-specific rule. Also rejected: (b2) and (c), per the analysis.
+- `review`'s §24 judgment row now names the residual miss: deferrals whose cue is not next to the slug.
+- The canon §24 text is unchanged. A *Mechanical gate* clarification is drafted for the maintainer in the run report.
+- One focused review (gpt-6-astra) found three should-fix edge cases: a period after a single digit, a closing quote after a period, and a marked next-line slug. All three were reproduced by tests and fixed.
+
+## Resolution
+
+### 2026-11-29T20:08:19Z · @issuectl
+
+Fixed by narrowing the §24 probe: the deferral cue must sit within six tokens of the slug in the same sentence (option a).
