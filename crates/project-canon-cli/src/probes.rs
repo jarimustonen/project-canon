@@ -1857,9 +1857,6 @@ fn probe_verified_deferrals(
                 continue;
             }
             let tokens = context_tokens(&context);
-            if !looks_like_deferral(&tokens) {
-                continue;
-            }
             for reference in issue_references(&tokens) {
                 if !seen_in_file.insert((reference.line, reference.slug.clone())) {
                     continue;
@@ -1925,9 +1922,16 @@ struct IssueReference {
     line: usize,
 }
 
+/// One word of a §24 context window. `text` keeps the source case (issue slugs are lowercase, so
+/// `READ-ONLY` is prose, not a slug); `lower` is for cue matching. `segment` numbers the
+/// sentence the token sits in, and `gap_before` is the raw text since the previous token, with a
+/// `\n` where a line break falls.
 struct ContextToken {
     text: String,
+    lower: String,
     line: usize,
+    segment: usize,
+    gap_before: String,
 }
 
 fn scannable_fragment<'a>(path: &Path, line: &'a str) -> Option<&'a str> {
@@ -2009,43 +2013,137 @@ fn comment_start_outside_quotes(line: &str, markers: &[&str]) -> Option<(usize, 
     None
 }
 
+/// Tokens are runs of `[A-Za-z0-9_-]`, so an identifier such as `blocked_by` or `deferred_until`
+/// stays one token and is not read as a deferral cue. A new sentence starts at `.`, `!` or `?`
+/// followed by whitespace or the end of the line (but not after a one-letter abbreviation part such
+/// as `e.g.`), at a table-cell `|`, and at a continuation line that opens a list item or heading.
 fn context_tokens(lines: &[(usize, &str)]) -> Vec<ContextToken> {
-    lines
-        .iter()
-        .flat_map(|(line, text)| {
-            text.split(|character: char| !(character.is_ascii_alphanumeric() || character == '-'))
-                .filter(|token| !token.is_empty())
-                .map(|token| ContextToken {
-                    text: token.to_ascii_lowercase(),
-                    line: *line,
-                })
-        })
-        .collect()
+    let mut tokens: Vec<ContextToken> = Vec::new();
+    let mut segment = 0usize;
+    let mut gap = String::new();
+    for (position, (line, text)) in lines.iter().enumerate() {
+        if position > 0 {
+            gap.push('\n');
+            if opens_list_item_or_heading(text) {
+                segment += 1;
+            }
+        }
+        let mut word = String::new();
+        let mut characters = text.chars().peekable();
+        while let Some(character) = characters.next() {
+            if character.is_ascii_alphanumeric() || character == '-' || character == '_' {
+                word.push(character);
+                continue;
+            }
+            if !word.is_empty() {
+                push_token(&mut tokens, &mut word, &mut gap, *line, segment);
+            }
+            gap.push(character);
+            let ends_sentence = match character {
+                '|' => true,
+                '.' | '!' | '?' => {
+                    let followed_by_space =
+                        characters.peek().is_none_or(|next| next.is_whitespace());
+                    let abbreviation = character == '.'
+                        && gap.len() == 1
+                        && tokens.last().is_some_and(|token| token.text.len() == 1);
+                    followed_by_space && !abbreviation
+                }
+                _ => false,
+            };
+            if ends_sentence {
+                segment += 1;
+            }
+        }
+        if !word.is_empty() {
+            push_token(&mut tokens, &mut word, &mut gap, *line, segment);
+        }
+    }
+    tokens
 }
 
-fn looks_like_deferral(tokens: &[ContextToken]) -> bool {
-    tokens.iter().enumerate().any(|(index, token)| {
-        matches!(
-            token.text.as_str(),
-            "defer" | "deferred" | "deferral" | "disabled" | "skipped" | "blocked" | "blocker"
-        ) || (token.text == "owned" && tokens.get(index + 1).is_some_and(|next| next.text == "by"))
-            || (token.text == "not" && tokens.get(index + 1).is_some_and(|next| next.text == "yet"))
-            || token.text == "until"
-            || (token.text == "tracks"
-                && tokens[index + 1..tokens.len().min(index + 5)]
-                    .iter()
-                    .any(|next| matches!(next.text.as_str(), "closing" | "gap")))
-    })
+fn push_token(
+    tokens: &mut Vec<ContextToken>,
+    word: &mut String,
+    gap: &mut String,
+    line: usize,
+    segment: usize,
+) {
+    let text = std::mem::take(word);
+    tokens.push(ContextToken {
+        lower: text.to_ascii_lowercase(),
+        text,
+        line,
+        segment,
+        gap_before: std::mem::take(gap),
+    });
+}
+
+fn opens_list_item_or_heading(text: &str) -> bool {
+    let trimmed = text.trim_start();
+    if trimmed.starts_with('#') || ["- ", "* ", "+ "].iter().any(|m| trimmed.starts_with(m)) {
+        return true;
+    }
+    let digits = trimmed.bytes().take_while(u8::is_ascii_digit).count();
+    digits > 0 && trimmed[digits..].starts_with(". ")
+}
+
+/// The window within which a deferral cue must sit on either side of the slug.
+const CUE_DISTANCE: usize = 6;
+
+/// Whether a deferral cue sits within [`CUE_DISTANCE`] tokens of `tokens[anchor]`, in the same
+/// sentence. Proximity is what ties the cue to this reference: a cue elsewhere in the paragraph,
+/// such as an unrelated `until` before a changelog provenance trailer, says nothing about it.
+fn deferral_cue_near(tokens: &[ContextToken], anchor: usize) -> bool {
+    let segment = tokens[anchor].segment;
+    let start = anchor.saturating_sub(CUE_DISTANCE);
+    let end = tokens.len().min(anchor + CUE_DISTANCE + 1);
+    let same_sentence = |index: usize| tokens.get(index).is_some_and(|t| t.segment == segment);
+    (start..end)
+        .filter(|&index| same_sentence(index))
+        .any(|index| {
+            let next_is = |word: &str| same_sentence(index + 1) && tokens[index + 1].lower == word;
+            match tokens[index].lower.as_str() {
+                "defer" | "deferred" | "deferral" | "disabled" | "skipped" | "blocked"
+                | "blocker" | "until" => true,
+                "owned" => next_is("by"),
+                "not" => next_is("yet"),
+                "tracks" => (index + 1..tokens.len().min(index + 5))
+                    .take_while(|&next| same_sentence(next))
+                    .any(|next| matches!(tokens[next].lower.as_str(), "closing" | "gap")),
+                _ => false,
+            }
+        })
+}
+
+/// Whether `gap` (the text between the `issue` noun and the candidate slug) reads as the noun
+/// naming that slug. Only spacing and reference marks (`:`, `@`, backticks, emphasis, quotes) may
+/// stand between them, so `issue (pre-existing; …)` or `issue ──` followed by a label is prose. An
+/// unmarked slug must be on the noun's line unless the line break follows `issue:`.
+fn gap_names_slug(gap: &str) -> bool {
+    if !gap
+        .chars()
+        .all(|c| c.is_whitespace() || matches!(c, ':' | '@' | '`' | '*' | '"' | '\''))
+    {
+        return false;
+    }
+    match gap.split_once('\n') {
+        None => true,
+        Some((before_break, _)) => {
+            before_break.trim_end().ends_with(':') || gap.ends_with(['@', '`'])
+        }
+    }
 }
 
 fn issue_references(tokens: &[ContextToken]) -> Vec<IssueReference> {
     let mut references = BTreeSet::new();
     for (index, token) in tokens.iter().enumerate() {
-        if token.text == "issue" {
-            if let Some(slug) = tokens
-                .get(index + 1)
-                .filter(|token| is_issue_slug(&token.text))
-            {
+        if token.lower == "issue" {
+            if let Some(slug) = tokens.get(index + 1).filter(|slug| {
+                is_issue_slug(&slug.text)
+                    && gap_names_slug(&slug.gap_before)
+                    && deferral_cue_near(tokens, index + 1)
+            }) {
                 references.insert((slug.line, slug.text.clone()));
             }
             continue;
@@ -2056,12 +2154,14 @@ fn issue_references(tokens: &[ContextToken]) -> Vec<IssueReference> {
         let following = &tokens[index + 1..tokens.len().min(index + 5)];
         let preceding = &tokens[index.saturating_sub(5)..index];
         let ownership = preceding.windows(2).any(|pair| {
-            matches!(pair[0].text.as_str(), "owned" | "blocked") && pair[1].text == "by"
+            pair.iter().all(|t| t.segment == token.segment)
+                && matches!(pair[0].lower.as_str(), "owned" | "blocked")
+                && pair[1].lower == "by"
         });
         if ownership
-            && following
-                .first()
-                .is_some_and(|candidate| candidate.text == "issue")
+            && following.first().is_some_and(|candidate| {
+                candidate.lower == "issue" && candidate.segment == token.segment
+            })
         {
             references.insert((token.line, token.text.clone()));
         }
@@ -3163,6 +3263,120 @@ mod tests {
             .success());
         let outcome = verify_deferrals(&repo.path);
         assert!(!outcome.passed);
+    }
+
+    /// Write `text` into `file` (with `{slug}` standing for a missing issue) and run the probe.
+    fn deferral_outcome(name: &str, file: &str, text: &str) -> (ProbeOutcome, String) {
+        let repo = TmpRepo::new(name);
+        let slug = ["gone", "owner"].join("-");
+        std::fs::write(repo.path.join(file), text.replace("{slug}", &slug)).unwrap();
+        (verify_deferrals(&repo.path), slug)
+    }
+
+    #[test]
+    fn a_provenance_trailer_after_an_unrelated_cue_is_not_a_deferral() {
+        for entry in [
+            "- Writes now wait until the migration completes. (issue: `@{slug}`)\n",
+            "- The queue is never blocked. (issue: @{slug})\n",
+            "- Reports an empty blocker list when nothing waits.\n  (issue: `@{slug}`)\n",
+            "- Adds `deferred_until` to the record so it stays idempotent (issue: @{slug})\n",
+        ] {
+            let (outcome, _) = deferral_outcome("changelog-trailer", "CHANGELOG.md", entry);
+            assert!(outcome.passed, "{entry:?}: {}", outcome.message);
+        }
+    }
+
+    #[test]
+    fn a_citation_comment_next_to_code_is_not_a_deferral() {
+        let (outcome, _) = deferral_outcome(
+            "citation-comment",
+            "example.rs",
+            "// The ledger already records skipped slugs for the summary line.\n// See issue: @{slug}.\nfn ledger() {}\n",
+        );
+        assert!(outcome.passed, "{}", outcome.message);
+    }
+
+    #[test]
+    fn issue_followed_by_ordinary_prose_is_not_a_reference() {
+        for (file, text) in [
+            (
+                "notes.md",
+                "Scope of THIS issue: READ-ONLY analysis; the fix is deferred.\n",
+            ),
+            (
+                "notes.md",
+                "| Scope of this issue: read-only analysis | DEFER |\n",
+            ),
+            (
+                "example.rs",
+                "// skip the whole issue ──\n// needs-triage + deferred labels mean nobody picks it up.\nfn skip() {}\n",
+            ),
+            (
+                "example.rs",
+                "// skip the whole issue\n// needs-triage stays deferred.\nfn skip() {}\n",
+            ),
+            (
+                "notes.md",
+                "A self-blocking issue (hand-edited `blocked_by` list) is rejected.\n",
+            ),
+            (
+                "notes.md",
+                "The follow-up issue (pre-existing; deferred) is unrelated.\n",
+            ),
+        ] {
+            let (outcome, _) = deferral_outcome("ordinary-prose", file, text);
+            assert!(outcome.passed, "{text:?}: {}", outcome.message);
+        }
+    }
+
+    #[test]
+    fn a_cue_far_from_the_slug_is_left_to_the_judgment_row() {
+        let (outcome, _) = deferral_outcome(
+            "distant-cue",
+            "notes.md",
+            "Export stays disabled while we wait for the upstream parser refactor to settle, see issue `{slug}`.\n",
+        );
+        assert!(outcome.passed, "{}", outcome.message);
+    }
+
+    #[test]
+    fn deferrals_with_the_cue_next_to_the_slug_are_still_caught() {
+        for (file, text) in [
+            (
+                "example.rs",
+                "// This adapter is a stopgap; the port has its long-term home (issue `{slug}`); until then\n// keep both paths.\nfn adapter() {}\n",
+            ),
+            (
+                "notes.md",
+                "Packaging is owned by the separate `{slug}` issue.\n",
+            ),
+            (
+                "notes.md",
+                "Feature disabled until issue:\n`{slug}` lands.\n",
+            ),
+            (
+                "notes.md",
+                "Feature disabled until issue:\n{slug} lands.\n",
+            ),
+            (
+                "notes.md",
+                "Feature disabled, e.g. until issue {slug} lands.\n",
+            ),
+        ] {
+            let (outcome, slug) = deferral_outcome("near-cue", file, text);
+            assert!(!outcome.passed, "{text:?} must be flagged");
+            assert!(outcome.message.contains(&slug), "{}", outcome.message);
+        }
+    }
+
+    #[test]
+    fn an_unmarked_slug_on_the_next_line_is_not_named_by_the_noun() {
+        let (outcome, _) = deferral_outcome(
+            "next-line-slug",
+            "notes.md",
+            "Feature disabled until the issue\n{slug} style labels are gone.\n",
+        );
+        assert!(outcome.passed, "{}", outcome.message);
     }
 
     #[test]

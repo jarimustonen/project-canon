@@ -985,7 +985,7 @@ fn judgment_remainder(id: &str) -> Option<&'static str> {
             "review hostnames, internal URLs, borderline names, and dependency legitimacy",
         ),
         "canon.s24" => Some(
-            "re-verify stated credentials, permissions, dependencies, and any blocker the local issue scan cannot settle",
+            "re-verify stated credentials, permissions, dependencies, and any blocker the local issue scan cannot settle; judge deferrals whose cue is not next to the slug, which the scan does not read as deferrals",
         ),
         _ => None,
     }
