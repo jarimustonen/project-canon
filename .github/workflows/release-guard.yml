@@ -20,9 +20,9 @@ jobs:
           set -euo pipefail
           archive="$RUNNER_TEMP/cargo-dist-x86_64-unknown-linux-gnu.tar.xz"
           curl --proto '=https' --tlsv1.2 -fsSL \
-            'https://github.com/axodotdev/cargo-dist/releases/download/v0.33.0/cargo-dist-x86_64-unknown-linux-gnu.tar.xz' \
+            'https://github.com/axodotdev/cargo-dist/releases/download/v0.34.0/cargo-dist-x86_64-unknown-linux-gnu.tar.xz' \
             -o "$archive"
-          echo '4b3f0a5f0ebbdb798f6db649d01b32ba1518376b6f7a0502b7d92b75cc2c8293  '"$archive" | sha256sum -c -
+          echo '7fee44ff3ff71ed0064b32d4ec62fee6b58bd37c5887b12a86aedddc5af0c7b5  '"$archive" | sha256sum -c -
           tar -xf "$archive" -C "$RUNNER_TEMP"
       - name: Test isolation and generated workflow drift
         shell: bash
@@ -43,5 +43,5 @@ jobs:
               ('ubuntu-22.04-arm', ['aarch64-unknown-linux-musl']),
               ('ubuntu-22.04', ['x86_64-unknown-linux-musl']),
           ], 'release runner topology changed; review the isolation predicate'
-          assert all('v0.33.0/cargo-dist-installer.sh' in row['install_dist']['run'] for row in matrix)
+          assert all('v0.34.0/cargo-dist-installer.sh' in row['install_dist']['run'] for row in matrix)
           PY
