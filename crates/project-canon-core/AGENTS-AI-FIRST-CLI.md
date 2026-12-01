@@ -1176,7 +1176,10 @@ checked locally.
 
 **Mechanical gate:** `doctor` MUST scan tracked configuration, source comments, and documentation
 for the mechanically recognizable `issue <slug>` form and the equivalent `<slug> issue` form in
-an ownership phrase. Every detected slug MUST resolve to an issue whose status remains open. A
+an ownership phrase. A reference counts as a deferral only when a deferral cue (for example
+`until`, `disabled`, `deferred`, `blocked`, or `owned by`) sits within a few words of the slug in
+the same sentence; a slug mentioned without such a cue, as in a citation or provenance trailer, is
+not a deferral. Every detected slug MUST resolve to an issue whose status remains open. A
 missing or closed issue is a finding. A reference qualified to another repository therefore cannot
 serve as the owner unless the same slug has a corresponding open local issue. The check is
 read-only and uses the target's issue files as its source of truth. Free-form references outside
@@ -1189,12 +1192,15 @@ reference is non-normative. This is a narrow suppression for quoted history, not
 an unverified current blocker.
 
 **Judgment remainder:** `review` MUST require re-verification of stated credentials, permissions,
-dependencies, and blockers that prose scanning cannot settle. Passing the issue-reference scan
-does not establish that the stated technical premise remains true.
+dependencies, and blockers that prose scanning cannot settle, and MUST check deferrals whose cue
+sits further from the slug than the scan reaches, such as a sentence that names the issue and a
+later sentence that says the work waits on it. Passing the issue-reference scan does not
+establish that the stated technical premise remains true.
 
-**Look for:** comments containing deferral language next to an issue slug; an open local owning
-issue; evidence that a named credential, permission, or dependency was checked now; closed or
-missing owners; and cross-repository links with no locally verifiable owner.
+**Look for:** comments containing deferral language near an issue slug, whether or not the scan
+tied the two together; an open local owning issue; evidence that a named credential, permission,
+or dependency was checked now; closed or missing owners; and cross-repository links with no
+locally verifiable owner.
 
 Rationale: a deferral justification deserves the same scepticism as a review finding. Both are
 plausible prose with implied authority and no evidence attached. Re-verifying the blocker and its

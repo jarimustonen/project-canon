@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Canon §24 now states that `doctor` counts an issue reference as a deferral only when a deferral
+  cue sits within a few words of the slug in the same sentence, and that deferrals phrased with the
+  cue further away are left to `review`'s judgment check. Canon version stays 4.
+
 ### Fixed
 <!-- oss-changelog:unreleased-end -->
 

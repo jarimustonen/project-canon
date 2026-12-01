@@ -307,8 +307,9 @@ step has bound it to a real, read-only command.
 ### §24 A stated blocker is re-verified, never inherited · **MUST**
 - **Applies:** tracked config, source comments, or docs justify a disabled feature, skipped step,
   or deferred work by naming a blocker or owning issue.
-- **Signal:** every `issue <slug>` or ownership-shaped `<slug> issue` reference resolves to an open
-  issue in the local tracker; an external slug has a same-slug local mirror; credentials,
+- **Signal:** every `issue <slug>` or ownership-shaped `<slug> issue` reference with a deferral cue
+  (`until`, `disabled`, `owned by`, …) beside it in the same sentence resolves to an open issue in
+  the local tracker; a deferral whose cue sits further away is judged by `review`; an external slug has a same-slug local mirror; credentials,
   permissions, dependencies, and other blocker premises have current evidence. Historical quoted
   examples use a reasoned `canon:s24-allow: <reason>` annotation.
 - **Probe:** `$TOOL doctor --json | jq '.checks[] | select(.id == "canon.s24")'`; then use
