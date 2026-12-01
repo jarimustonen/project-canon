@@ -13,13 +13,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 ### Fixed
+<!-- oss-changelog:unreleased-end -->
+
+## [0.10.2] - 2026-12-01
+
+### Fixed
 
 - `doctor`'s §24 check no longer reports changelog provenance trailers, citation comments, or
   prose such as `issue: READ-ONLY` as unverified deferrals: a deferral cue (`until`, `disabled`,
   `owned by`, …) must now sit within a few words of the issue slug in the same sentence, and
   identifiers like `blocked_by` are not cues. Deferrals phrased with the cue further away are left
   to `review`'s §24 judgment row.
-<!-- oss-changelog:unreleased-end -->
 
 ## [0.10.1] - 2026-11-27
 
