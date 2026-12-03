@@ -2356,7 +2356,9 @@ fn own_coordinates(repo: &Path) -> std::io::Result<OwnCoordinates> {
 
 fn coordinates_from_manifest(repo: &Path) -> Option<OwnCoordinates> {
     let contents = std::fs::read_to_string(repo.join("Cargo.toml")).ok()?;
-    let manifest: toml::Value = contents.parse().ok()?;
+    // A manifest is a TOML document, so parse it as a `Table`; since toml 1.0,
+    // `Value::from_str` accepts only a single value expression.
+    let manifest: toml::Table = contents.parse().ok()?;
     let repository = manifest
         .get("package")
         .and_then(|package| package.get("repository"))

@@ -134,15 +134,11 @@ fn parse_file(path: &PathBuf) -> Result<EnvConfigLayer, ConfigError> {
     let contents = std::fs::read_to_string(path).map_err(|error| {
         ConfigError::Io(format!("config: cannot read {}: {error}", path.display()))
     })?;
-    let value: toml::Value = contents.parse().map_err(|error| {
+    // Parse as a document (`Table`): since toml 1.0, `Value::from_str` parses a single
+    // TOML value expression and rejects a multi-line document.
+    let table: toml::Table = contents.parse().map_err(|error| {
         ConfigError::Validation(format!(
             "config: invalid TOML in {}: {error}",
-            path.display()
-        ))
-    })?;
-    let table = value.as_table().ok_or_else(|| {
-        ConfigError::Validation(format!(
-            "config: {} must contain a TOML table",
             path.display()
         ))
     })?;
@@ -667,6 +663,8 @@ mod tests {
         assert!(matches!(parse_file(&path), Err(ConfigError::Validation(_))));
         std::fs::write(&path, "tw_enabled = \"yes\"").unwrap();
         assert!(matches!(parse_file(&path), Err(ConfigError::Validation(_))));
+        std::fs::write(&path, "gh_account = \"someone\"\ntw_enabled = false\n").unwrap();
+        assert!(parse_file(&path).is_ok(), "a multi-key document must parse");
         let _ = std::fs::remove_file(path);
     }
 }
