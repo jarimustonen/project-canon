@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 ### Fixed
+
+- Read multi-key project configuration files with TOML 1.x and recognize the project's own repository URL from `Cargo.toml` during public-artifact checks (#7).
 <!-- oss-changelog:unreleased-end -->
 
 ## [0.10.3] - 2026-12-01
